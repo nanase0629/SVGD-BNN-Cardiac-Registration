@@ -1,0 +1,826 @@
+RBFGE backup:
+
+
+# RBFGE64 objective
+def objective(self, src, tgt, N, sampling_size, p=None):
+    flow, src_s, pqsalpha = self(src, tgt)  # call forward. Pay attention on this flow, this flow is dense.
+
+    sigma = torch.flatten(pqsalpha[1], start_dim=2).permute(0, 2, 1)
+    mu = torch.flatten(pqsalpha[0], start_dim=2).permute(0, 2, 1)
+
+    # The similarity between Fixed image and the constructed image.
+    # Ps: This term equals 1 - LCC(e.g. traditional LCC) if the type of self.similarity_loss is 'LCC'.
+    similarity_loss = self.similarity_loss(src_s, tgt)
+
+    # We ignore the inverse of sigma p in the KL term because the inverse of sigma p is constant.
+    # The derivation of KL Divergence of Multidimensional Gaussian Distribution refer to:
+    # http://www.cnblogs.com/qizhou/p/13804283.html and
+    # http://blog.csdn.net/qq_43613793/article/details/105262433
+
+    sigma_term = torch.sum(torch.exp(sigma) - sigma, dim=[1, 2])
+    smooth_term = self.bending_energy(mu)
+
+    self.statistics_results(mu, sigma, sigma_term * 0.5, smooth_term)
+
+
+
+    # log_p_sigma_reciprocal_determinant = self.log_p_sigma_reciprocal_determinant(B)
+    # KL_loss = sigma_term * 0.5 + smooth_term - 0.5 * log_p_sigma_reciprocal_determinant - 64
+
+    KL_loss = sigma_term * 0.5 + smooth_term
+
+    return {
+        'loss': similarity_loss * self.similarity_factor + KL_loss,
+        'similarity_loss': similarity_loss,
+        'KL_loss': KL_loss,
+        'elbo': similarity_loss * self.similarity_factor - KL_loss
+    }
+
+# sample_z
+def sample_z(self, mu, log_var, sampling_size=1):
+    if sampling_size == 1:
+        eps = torch.randn(mu.size(), device=mu.device)
+        std = torch.exp(0.5 * log_var)
+        z = mu + std * eps
+    else:
+        mu = mu.unsqueeze(1)
+        samples_size = mu.repeat(1, sampling_size, 1, 1, 1).size()
+        eps = torch.randn(samples_size, device=mu.device)
+        std = torch.exp(0.5 * log_var).unsqueeze(1)
+        z = mu + std * eps
+    return z
+
+# forward
+def forward(self, src, tgt, sampling_size):
+    pqsalpha = self.encoder(src, tgt)
+    alpha = self.encoder.qsalpha.sample_z(*pqsalpha, sampling_size=sampling_size)
+    if sampling_size == 1:
+        alpha = torch.flatten(alpha, start_dim=2)
+        alpha = alpha.permute(0, 2, 1)
+        # Outputting dense deformation field.
+        phi = self.decoder(alpha)
+        # Wrapping source image.
+        w_src = self.transformer(src, phi)
+    else:
+        for i in range(0, sampling_size):
+            t_alpha = torch.flatten(alpha[:, i, :, :, :], start_dim=2)
+            t_alpha = t_alpha.permute(0, 2, 1)
+            t_phi = self.decoder(t_alpha)
+            t_w_src = self.transformer(src, t_phi)
+
+        print('1')
+    return phi, w_src, pqsalpha
+
+
+'''[old version] I think this Generator is error.
+'''
+class Generator(nn.Module):
+    def __init__(self, vol_size,
+                 dims=[16, 16, 8, 2],
+                 num_layers=[1, 1, 1, 1],
+                 device='GPU'):
+        super(Generator, self).__init__()
+        self.device = device
+        self.ndims = len(vol_size)
+
+        self.g0 = ConvBlockP(num_layers[0], dims[0], 2)  # 8
+        self.g1 = ConvBlockP(num_layers[1], dims[1], dims[0])  # 16
+        self.g2 = ConvBlockP(num_layers[2], dims[2], dims[1])  # 32
+        self.g3 = ConvBlockP(num_layers[3], dims[3], dims[2])  # 64
+        self.upsample = nn.Upsample(scale_factor=2, mode='nearest')
+
+    def forward(self, z):
+        g0 = self.g0(z)
+        g1 = self.g1(self.upsample(g0))
+        g2 = self.g2(self.upsample(g1))
+        g3 = self.g3(self.upsample(g2))
+        g4 = self.upsample(g3)
+        warped_src = g4[:, 0, :, :].unsqueeze(1)
+        warped_tgt = g4[:, 1, :, :].unsqueeze(1)
+        return warped_src, warped_tgt
+
+
+# Generator in the forward of generativate network
+# Achieving z from N(0, 1)
+batch_size = len(src)
+zx = torch.randn((self.num_peseudo_input, 8, 8), device=self.device)
+zy = torch.randn((self.num_peseudo_input, 8, 8), device=self.device)
+z = torch.stack([zx, zy], 1)
+peseudo_src, peseudo_tgt = self.generator(z)
+
+
+
+'''[Version 1.2] This ELBO is based on entropy type.
+                 Updating [Version 1.1], sampling z from q_avg_pdf
+                 in the cross entropy term.
+'''
+def sample_from_q_avg_pdf_list(self, q_avg_list, L):
+    sample_from_one_distribution_size = L
+    size = [np.array(sample_from_one_distribution_size)]
+    z = q_avg_list[0].rsample(size)
+    for i in range(1, len(q_avg_list)):
+        z = torch.cat((z, q_avg_list[i].rsample(size)), dim=0)
+    return z
+
+def q_avg_pdf_list(self, q_avg_mu, q_avg_log_sigma):
+    q_avg_normal_list = []
+    len = q_avg_mu.size()[0]
+    for i in range(0, len):
+        mu = q_avg_mu[i]
+        sigma = torch.diag(torch.exp(q_avg_log_sigma[i]))
+        q_avg_normal = torch.distributions.multivariate_normal.MultivariateNormal(loc=mu, covariance_matrix=sigma)
+        q_avg_normal_list.append(q_avg_normal)
+    return q_avg_normal_list
+
+def log_pd_q_avg(self, z, q_avg_list):
+    log_p_q_avg = q_avg_list[0].log_prob(z).unsqueeze(1)
+    for i in range(1, len(q_avg_list)):
+        log_p_q_avg = torch.cat((log_p_q_avg, q_avg_list[i].log_prob(z).unsqueeze(1)), dim=1)
+    return log_p_q_avg
+
+def p_sigma(self, B):
+    B = B.squeeze(0)
+    zero_matrix = torch.zeros_like(B)
+    L = torch.stack((B, zero_matrix), dim=0).reshape(128, 64)
+    R = torch.stack((zero_matrix, B), dim=0).reshape(128, 64)
+    p_sigma_reciprocal = torch.stack((L, R), dim=1).reshape(128, 128)
+    return torch.linalg.inv(p_sigma_reciprocal)
+
+def log_pd_p_sigma(self, z, p_mu, p_sigma):
+    mu = p_mu.squeeze(0)
+    sigma = p_sigma
+    p_sigma_pdf = torch.distributions.multivariate_normal.MultivariateNormal(loc=mu, covariance_matrix=sigma)
+    log_pd_p_sigma = p_sigma_pdf.log_prob(z)
+    return log_pd_p_sigma
+
+def entroy_term(self, q_log_var):
+    entroy_term = 128 * np.log(2 * np.pi) + torch.sum(q_log_var, dim=1) + 128
+    return entroy_term * 0.5
+
+def cross_entropy_term(self, q_avg_mu, q_avg_log_sigma, p_mu, p_sigma, N, batch_size, p=0.2):
+    L = 50
+    q_avg_pdf_list = self.q_avg_pdf_list(q_avg_mu, q_avg_log_sigma)
+    z = self.sample_from_q_avg_pdf_list(q_avg_pdf_list, L)
+
+    log_pd_q_avg_list = self.log_pd_q_avg(z, q_avg_pdf_list)
+    a_max, _ = torch.max(log_pd_q_avg_list, 1)
+    log_pd_q_avg = a_max + torch.log(torch.mean(torch.exp(log_pd_q_avg_list - a_max.unsqueeze(1)), 1))
+
+    log_pd_p_sigma = self.log_pd_p_sigma(z, p_mu, p_sigma)
+
+    log_pd_q_avg = log_pd_q_avg + np.log(p)
+    log_pd_p_sigma = log_pd_p_sigma + np.log(1 - p)
+
+    t = torch.cat((log_pd_q_avg.unsqueeze(1), log_pd_p_sigma.unsqueeze(1)), dim=1)
+    t_max, _ = torch.max(t, 1)
+    t = torch.exp(t - t_max.unsqueeze(1))
+    cross_entropy_term = t_max + torch.log(torch.sum(t, 1))
+
+    return torch.mean(cross_entropy_term) * N / batch_size
+
+def objective(self, N, p, src, tgt):
+    flow, src_s, pqsalpha, pqsalpha_peseudo = self(src, tgt)  # call forward.
+
+    q_log_var = torch.flatten(torch.flatten(pqsalpha[1], start_dim=2), start_dim=1)
+    q_mu = torch.flatten(torch.flatten(pqsalpha[0], start_dim=2), start_dim=1)
+
+    q_avg_log_var = torch.flatten(torch.flatten(pqsalpha_peseudo[1], start_dim=2), start_dim=1)
+    q_avg_mu = torch.flatten(torch.flatten(pqsalpha_peseudo[0], start_dim=2), start_dim=1)
+
+    p_sigma = self.p_sigma(self.bending_energy.weight)
+    p_mu = torch.zeros_like(torch.randn([1, p_sigma.size()[1]])).to(self.device)
+
+    entroy_term = self.entroy_term(q_log_var)
+    batch_size = len(q_mu)
+    cross_entropy_term = self.cross_entropy_term(q_avg_mu, q_avg_log_var, p_mu, p_sigma, N, batch_size, p)
+
+    kl = - entroy_term - cross_entropy_term
+
+    # The similarity between Fixed image and the constructed image.
+    # Ps: This term equals 1 - LCC(e.g. traditional LCC) if the type of self.similarity_loss is 'LCC'.
+    similarity_loss = self.similarity_loss(src_s, tgt)
+
+    # We ignore the inverse of sigma p in the KL term because the inverse of sigma p is constant.
+    # The derivation of KL Divergence of Multidimensional Gaussian Distribution refer to:
+    # http://www.cnblogs.com/qizhou/p/13804283.html and
+    # http://blog.csdn.net/qq_43613793/article/details/105262433
+
+    return {
+        'loss': similarity_loss * self.similarity_factor + kl,
+        'similarity_loss': similarity_loss,
+        'KL_loss': kl,
+        'elbo': similarity_loss * self.similarity_factor - kl
+    }
+
+
+
+#[Version 1.0] This ELBO is based on entropy type.
+def q_avg_log_normal_distribution_list(self, q_avg_mu, q_avg_log_sigma):
+    q_avg_normal_list = []
+    len = q_avg_mu.size()[0]
+    for i in range(0, len):
+        mu = q_avg_mu[i]
+        # I am so stupid. In the old version, sigma = torch.diag(q_avg_log_sigma[i]),
+        # debugger reports: 'ValueError: Expected parameter covariance_matrix (Tensor of shape (128, 128))
+        # of distribution MultivariateNormal(loc: torch.Size([128]), covariance_matrix: torch.Size([128, 128]))
+        # to satisfy the constraint PositiveDefinite(), but found invalid values...'
+        # I just read 'ValueError: Expected parameter covariance_matrix (Tensor of shape (128, 128))
+        # of distribution MultivariateNormal(loc: torch.Size([128]), covariance_matrix: torch.Size([128, 128]))
+        # to satisfy...' in the screen, because the length of this ValueError is too long.
+        # I am mad in debugging this code, because i just think the error is caused by tensor size.
+        # Checking the original code of MultivariateNormal, i found that the reason of this error. If i
+        # read the ValueError completely, this joke can not be produced.
+        sigma = torch.diag(torch.exp(q_avg_log_sigma[i]))
+        # print(torch.min(torch.exp(q_avg_log_sigma[i])))
+        q_avg_normal = torch.distributions.multivariate_normal.MultivariateNormal(loc=mu, covariance_matrix=sigma)
+        q_avg_normal_list.append(q_avg_normal)
+    return q_avg_normal_list
+
+'''[Old Version] The version samples z from average variation distribution.
+def sample_from_q_avg_distribution_list(self, q_avg_list):
+    sample_from_one_distribution_size = self.L
+    size = [np.array(sample_from_one_distribution_size)]
+    z = q_avg_list[0].rsample(size)
+    for i in range(1, len(q_avg_list)):
+        z = torch.cat((z, q_avg_list[i].rsample(size)), dim=0)
+    return z
+'''
+
+def log_probabiliry_q_avg(self, z, q_avg_list):
+    log_p_q_avg = q_avg_list[0].log_prob(z).unsqueeze(1)
+    for i in range(1, len(q_avg_list)):
+        log_p_q_avg = torch.cat((log_p_q_avg, q_avg_list[i].log_prob(z).unsqueeze(1)), dim=1)
+    return log_p_q_avg
+
+def log_probability_p_sigma(self, z, p_mu, p_sigma):
+    mu = p_mu.squeeze(0)
+    sigma = p_sigma
+    p_sigma_normal = torch.distributions.multivariate_normal.MultivariateNormal(loc=mu, covariance_matrix=sigma)
+    log_p_p = p_sigma_normal.log_prob(z)
+    return log_p_p
+
+def cross_entropy_term(self, z, q_avg_mu, q_avg_log_sigma, p_mu, p_sigma, N, batch_size, p=0.2):
+    q_avg_list = self.q_avg_log_normal_distribution_list(q_avg_mu, q_avg_log_sigma)
+    log_p_p = self.log_probability_p_sigma(z, p_mu, p_sigma)
+    # print(torch.max(log_p_p))
+    # print(torch.min(z_from_q_avg_list))
+    log_p_q_avg_list = self.log_probabiliry_q_avg(z, q_avg_list)
+    # print(torch.max(log_p_q_avg_list))
+    a_max, _ = torch.max(log_p_q_avg_list, 1)
+    # print(torch.max(log_p_q_avg_list))
+    # print(torch.min(log_p_q_avg_list))
+    log_p_q_avg = a_max + torch.log(torch.mean(torch.exp(log_p_q_avg_list - a_max.unsqueeze(1)), 1))
+    # print(torch.max(log_p_q_avg))
+
+    log_p_q_avg = log_p_q_avg + np.log(p)  # torch.log(torch.Tensor([p], device=self.device))
+    log_p_p = log_p_p + np.log(1 - p)  # torch.log(torch.Tensor([1 - p], device=self.device))
+
+    t = torch.cat((log_p_q_avg.unsqueeze(1), log_p_p.unsqueeze(1)), dim=1)
+    t_max, _ = torch.max(t, 1)
+    t = torch.exp(t - t_max.unsqueeze(1))
+    # t = t * torch.tensor([p, 1 - p], device=self.device)
+    # print(torch.max(t))
+    cross_entropy_term = t_max + torch.log(torch.sum(t, 1))
+
+    return torch.mean(cross_entropy_term) * N / batch_size
+
+def entroy_term(self, q_log_var):
+    # print(torch.min(q_log_var))
+    entroy_term = 128 * np.log(2 * np.pi) + torch.sum(q_log_var, dim=1) + 128
+    return entroy_term * 0.5
+
+def p_sigma(self, B):
+    B = B.squeeze(0)
+    zero_matrix = torch.zeros_like(B)
+    L = torch.stack((B, zero_matrix), dim=0).reshape(128, 64)
+    R = torch.stack((zero_matrix, B), dim=0).reshape(128, 64)
+    p_sigma_reciprocal = torch.stack((L, R), dim=1).reshape(128, 128)
+    return torch.linalg.inv(p_sigma_reciprocal)
+
+def objective(self, N, p, src, tgt):
+    # z_q(batch_size, control points, channels)
+    # mu and log(sigma) (batch_size, channels, 8, 8)
+    flow, src_s, z_q, pqsalpha, pqsalpha_peseudo = self(src, tgt)  # call forward. Pay attention on this flow, this flow is dense.
+    z_expand = torch.flatten(torch.permute(z_q, (0, 2, 1)), start_dim=1)
+
+    q_log_var = torch.flatten(torch.flatten(pqsalpha[1], start_dim=2), start_dim=1)  # Tensor(batch_size, height * width * channels)
+    q_mu = torch.flatten(torch.flatten(pqsalpha[0], start_dim=2), start_dim=1)
+    # print(torch.min(torch.exp(q_log_var)))
+    # print(torch.mean(q_mu))
+
+    q_avg_log_var = torch.flatten(torch.flatten(pqsalpha_peseudo[1], start_dim=2), start_dim=1)
+    q_avg_mu = torch.flatten(torch.flatten(pqsalpha_peseudo[0], start_dim=2), start_dim=1)
+    # print(torch.min(torch.exp(q_avg_log_var)))
+    # print(torch.mean(q_avg_mu))
+
+    mu = torch.flatten(pqsalpha[0], start_dim=2).permute(0, 2, 1)
+    _, B = self.bending_energy(mu)
+    p_sigma = self.p_sigma(B)
+    p_mu = torch.zeros_like(torch.randn([1, q_log_var.size()[1]])).to(self.device)
+
+    batch_size = len(q_mu)
+    entroy_term = self.entroy_term(q_log_var)
+    # print(entroy_term)
+    cross_entropy_term = self.cross_entropy_term(z_expand, q_avg_mu, q_avg_log_var, p_mu, p_sigma, N, batch_size, p)
+    # print(cross_entropy_term)
+
+    kl = - (entroy_term + cross_entropy_term)
+
+    # The similarity between Fixed image and the constructed image.
+    # Ps: This term equals 1 - LCC(e.g. traditional LCC) if the type of self.similarity_loss is 'LCC'.
+    similarity_loss = self.similarity_loss(src_s, tgt)
+
+    # We ignore the inverse of sigma p in the KL term because the inverse of sigma p is constant.
+    # The derivation of KL Divergence of Multidimensional Gaussian Distribution refer to:
+    # http://www.cnblogs.com/qizhou/p/13804283.html and
+    # http://blog.csdn.net/qq_43613793/article/details/105262433
+
+    return {
+        'loss': similarity_loss * self.similarity_factor + kl,
+        'similarity_loss': similarity_loss,
+        'KL_loss': kl,
+        'elbo': similarity_loss * self.similarity_factor - kl
+    }
+
+
+
+'''[Version 1.1] This ELBO is based on entropy type.
+                 Updating [Version 1.0], including sampling code,
+                 and correcting some error.
+'''
+'''[joke]
+    def q_avg_log_normal_distribution_list(self, q_avg_mu, q_avg_log_sigma):
+        q_avg_normal_list = []
+        len = q_avg_mu.size()[0]
+        for i in range(0, len):
+            mu = q_avg_mu[i]
+            # I am so stupid. In the old version, sigma = torch.diag(q_avg_log_sigma[i]),
+            # debugger reports: 'ValueError: Expected parameter covariance_matrix (Tensor of shape (128, 128))
+            # of distribution MultivariateNormal(loc: torch.Size([128]), covariance_matrix: torch.Size([128, 128]))
+            # to satisfy the constraint PositiveDefinite(), but found invalid values...'
+            # I just read 'ValueError: Expected parameter covariance_matrix (Tensor of shape (128, 128))
+            # of distribution MultivariateNormal(loc: torch.Size([128]), covariance_matrix: torch.Size([128, 128]))
+            # to satisfy...' in the screen, because the length of this ValueError is too long.
+            # I am mad in debugging this code, because i just think the error is caused by tensor size.
+            # Checking the original code of MultivariateNormal, i found that the reason of this error. If i
+            # read the ValueError completely, this joke can not be produced.
+            sigma = torch.diag(torch.exp(q_avg_log_sigma[i]))
+            # print(torch.min(torch.exp(q_avg_log_sigma[i])))
+            q_avg_normal = torch.distributions.multivariate_normal.MultivariateNormal(loc=mu, covariance_matrix=sigma)
+            q_avg_normal_list.append(q_avg_normal)
+        return q_avg_normal_list
+    '''
+
+def normal_distribution_pd(self, z, mu, log_var, dim=1):
+    log_normal = -0.5 * (log_var + torch.pow(z - mu, 2) / torch.exp(log_var))
+    return torch.sum(log_normal, dim=dim)
+
+def p_sigma(self, B):
+    B = B.squeeze(0)
+    zero_matrix = torch.zeros_like(B)
+    L = torch.stack((B, zero_matrix), dim=0).reshape(128, 64)
+    R = torch.stack((zero_matrix, B), dim=0).reshape(128, 64)
+    p_sigma_reciprocal = torch.stack((L, R), dim=1).reshape(128, 128)
+    return torch.linalg.inv(p_sigma_reciprocal)
+
+def log_pd_p_sigma(self, z, p_mu, p_sigma):
+    mu = p_mu.squeeze(0)
+    sigma = p_sigma
+    p_sigma_pdf = torch.distributions.multivariate_normal.MultivariateNormal(loc=mu, covariance_matrix=sigma)
+    log_pd_p_sigma = p_sigma_pdf.log_prob(z)
+    return log_pd_p_sigma
+
+def sampling_from_q_z_x(self, q_mu, q_log_var, p_mu, p_sigma):
+    p_sigma_normal = torch.distributions.multivariate_normal.MultivariateNormal(loc=p_mu.squeeze(0), covariance_matrix=p_sigma)
+    eps = p_sigma_normal.sample([q_mu.size()[0]])
+    std = torch.exp(0.5 * q_log_var)
+    z = q_mu + std * eps
+
+    return z
+
+def entroy_term(self, q_log_var):
+    entroy_term = 128 * np.log(2 * np.pi) + torch.sum(q_log_var, dim=1) + 128
+    return entroy_term * 0.5
+
+def cross_entropy_term(self, z, q_avg_mu, q_avg_log_var, p_mu, p_sigma, N, batch_size, p=0.2):
+    log_p_sigma = self.log_pd_p_sigma(z, p_mu, p_sigma)
+
+    z = z.unsqueeze(1)
+    log_q_avg = self.normal_distribution_pd(z, q_avg_mu, q_avg_log_var, dim=2)
+    a_max, _ = torch.max(log_q_avg, 1)
+    log_q_avg = a_max + torch.log(torch.mean(torch.exp(log_q_avg - a_max.unsqueeze(1)), 1))
+
+    log_q_avg = log_q_avg + np.log(p)
+    log_p_sigma = log_p_sigma + np.log(1 - p)
+
+    t = torch.cat((log_q_avg.unsqueeze(1), log_p_sigma.unsqueeze(1)), dim=1)
+    t_max, _ = torch.max(t, 1)
+    t = torch.exp(t - t_max.unsqueeze(1))
+    cross_entropy_term = t_max + torch.log(torch.sum(t, 1))
+
+    return torch.mean(cross_entropy_term) * N / batch_size
+
+def objective(self, N, p, src, tgt):
+    flow, src_s, pqsalpha, pqsalpha_peseudo = self(src, tgt)  # call forward.
+
+    q_log_var = torch.flatten(torch.flatten(pqsalpha[1], start_dim=2), start_dim=1)
+    q_mu = torch.flatten(torch.flatten(pqsalpha[0], start_dim=2), start_dim=1)
+
+    q_avg_log_var = torch.flatten(torch.flatten(pqsalpha_peseudo[1], start_dim=2), start_dim=1)
+    q_avg_mu = torch.flatten(torch.flatten(pqsalpha_peseudo[0], start_dim=2), start_dim=1)
+
+    p_sigma = self.p_sigma(self.bending_energy.weight)
+    p_mu = torch.zeros_like(torch.randn([1, p_sigma.size()[1]])).to(self.device)
+    z = self.sampling_from_q_z_x(q_mu, q_log_var, p_mu, p_sigma)
+
+    entroy_term = self.entroy_term(q_log_var)
+    batch_size = len(q_mu)
+    cross_entropy_term = self.cross_entropy_term(z, q_avg_mu, q_avg_log_var, p_mu, p_sigma, N, batch_size, p)
+
+    kl = - entroy_term - cross_entropy_term
+    print(cross_entropy_term)
+
+    # The similarity between Fixed image and the constructed image.
+    # Ps: This term equals 1 - LCC(e.g. traditional LCC) if the type of self.similarity_loss is 'LCC'.
+    similarity_loss = self.similarity_loss(src_s, tgt)
+
+    # We ignore the inverse of sigma p in the KL term because the inverse of sigma p is constant.
+    # The derivation of KL Divergence of Multidimensional Gaussian Distribution refer to:
+    # http://www.cnblogs.com/qizhou/p/13804283.html and
+    # http://blog.csdn.net/qq_43613793/article/details/105262433
+
+    return {
+        'loss': similarity_loss * self.similarity_factor + kl,
+        'similarity_loss': similarity_loss,
+        'KL_loss': kl,
+        'elbo': similarity_loss * self.similarity_factor - kl
+    }
+
+
+#[Version 2.0] This ELBO is based on kl type. But the code sampling from q(z|x)
+                has some problem.
+def log_probability_p_sigma(self, z, p_mu, p_sigma):
+    mu = p_mu.squeeze(0)
+    sigma = p_sigma
+    p_sigma_normal = torch.distributions.multivariate_normal.MultivariateNormal(loc=mu, covariance_matrix=sigma)
+    log_p_p = p_sigma_normal.log_prob(z)
+    return log_p_p
+
+def p_sigma(self, B):
+    B = B.squeeze(0)
+    zero_matrix = torch.zeros_like(B)
+    L = torch.stack((B, zero_matrix), dim=0).reshape(128, 64)
+    R = torch.stack((zero_matrix, B), dim=0).reshape(128, 64)
+    p_sigma_reciprocal = torch.stack((L, R), dim=1).reshape(128, 128)
+    return torch.linalg.inv(p_sigma_reciprocal)
+
+def general_normal_distribution_term(self, z, mu, log_var, dim=1):
+    log_normal = -0.5 * (log_var + torch.pow(z - mu, 2) / torch.exp(log_var))
+    return torch.sum(log_normal, dim=dim)
+
+def log_q(self, z, mu, log_var):
+    log_q = self.general_normal_distribution_term(z, mu, log_var)
+    return log_q
+
+def log_p_lambda(self, z, q_avg_mu, q_log_var, p_mu, p_sigma, p=0.2):
+    z = z.unsqueeze(1)
+    log_q_avg = self.general_normal_distribution_term(z, q_avg_mu, q_log_var, dim=2)
+    log_p_sigma = self.log_probability_p_sigma(z, p_mu, p_sigma)
+    a_max, _ = torch.max(log_q_avg, 1)
+    log_q_avg = a_max + torch.log(torch.mean(torch.exp(log_q_avg - a_max.unsqueeze(1)), 1))
+
+    log_q_avg = log_q_avg + np.log(p)
+    log_p_sigma = log_p_sigma + np.log(1 - p)
+
+    t = torch.cat((log_q_avg.unsqueeze(1), log_p_sigma), dim=1)
+    t_max, _ = torch.max(t, 1)
+    t = torch.exp(t - t_max.unsqueeze(1))
+    log_p_lambda = t_max + torch.log(torch.sum(t, 1))
+
+    return log_p_lambda
+
+def objective(self, N, p, src, tgt):
+    # z_q(batch_size, control points, channels)
+    # mu and log(sigma) (batch_size, channels, 8, 8)
+    # z_q is the result of reparameterization.
+    flow, src_s, z_q, pqsalpha, pqsalpha_peseudo = self(src, tgt)  # call forward. Pay attention on this flow, this flow is dense.
+
+    z_expand = torch.flatten(torch.permute(z_q, (0, 2, 1)), start_dim=1)
+
+    q_log_var = torch.flatten(torch.flatten(pqsalpha[1], start_dim=2), start_dim=1)  # Tensor(batch_size, height * width * channels)
+    q_mu = torch.flatten(torch.flatten(pqsalpha[0], start_dim=2), start_dim=1)
+    # print(torch.min(torch.exp(q_log_var)))
+    # print(torch.mean(q_mu))
+
+
+    q_avg_log_var = torch.flatten(torch.flatten(pqsalpha_peseudo[1], start_dim=2), start_dim=1)
+    q_avg_mu = torch.flatten(torch.flatten(pqsalpha_peseudo[0], start_dim=2), start_dim=1)
+    # print(torch.min(torch.exp(q_avg_log_var)))
+    # print(torch.mean(q_avg_mu))
+
+    mu = torch.flatten(pqsalpha[0], start_dim=2).permute(0, 2, 1)
+    _, B = self.bending_energy(mu)
+    p_sigma = self.p_sigma(B)
+    p_mu = torch.zeros_like(torch.randn([1, q_log_var.size()[1]])).to(self.device)
+
+    log_q = self.log_q(z_expand, q_mu, q_log_var)
+    log_p_lambda = self.log_p_lambda(z_expand, q_avg_mu, q_avg_log_var, p_mu, p_sigma)
+    kl = - (log_p_lambda - log_q)
+
+    # The similarity between Fixed image and the constructed image.
+    # Ps: This term equals 1 - LCC(e.g. traditional LCC) if the type of self.similarity_loss is 'LCC'.
+    similarity_loss = self.similarity_loss(src_s, tgt)
+
+    # We ignore the inverse of sigma p in the KL term because the inverse of sigma p is constant.
+    # The derivation of KL Divergence of Multidimensional Gaussian Distribution refer to:
+    # http://www.cnblogs.com/qizhou/p/13804283.html and
+    # http://blog.csdn.net/qq_43613793/article/details/105262433
+
+    return {
+        'loss': similarity_loss * self.similarity_factor + kl,
+        'similarity_loss': similarity_loss,
+        'KL_loss': kl,
+        'elbo': similarity_loss * self.similarity_factor - kl
+    }
+
+
+
+'''[Version 2.1] This ELBO is based on kl type. This version changes
+                 the sampling code of q(z|x). We just sample one z
+                 from q(z|x), and use reparametrization trick. Becasue
+                 this model just sample one z to reconstruct the source
+                 image, the reconstruct loss just is calculated by using
+                 one z. Therefore, for balance, in the calculation of kl,
+                 we just sample one z.
+'''
+def log_pd_p_sigma(self, z, p_mu, p_sigma):
+    mu = p_mu.squeeze(0)
+    sigma = p_sigma
+    p_sigma_normal = torch.distributions.multivariate_normal.MultivariateNormal(loc=mu, covariance_matrix=sigma)
+    log_p_p = p_sigma_normal.log_prob(z)
+    return log_p_p
+
+def p_sigma(self, B):
+    B = B.squeeze(0)
+    zero_matrix = torch.zeros_like(B)
+    L = torch.stack((B, zero_matrix), dim=0).reshape(128, 64)
+    R = torch.stack((zero_matrix, B), dim=0).reshape(128, 64)
+    p_sigma_reciprocal = torch.stack((L, R), dim=1).reshape(128, 128)
+    return torch.linalg.inv(p_sigma_reciprocal)
+
+def normal_distribution_pd(self, z, mu, log_var, dim=1):
+    log_normal = -0.5 * (log_var + torch.pow(z - mu, 2) / torch.exp(log_var))
+    return torch.sum(log_normal, dim=dim)
+
+def log_q(self, z, mu, log_var):
+    log_q = self.general_normal_distribution_term(z, mu, log_var)
+    return log_q
+
+def sampling_from_q_z_x(self, q_mu, q_log_var, p_mu, p_sigma):
+    p_sigma_normal = torch.distributions.multivariate_normal.MultivariateNormal(loc=p_mu.squeeze(0), covariance_matrix=p_sigma)
+    eps = p_sigma_normal.sample([q_mu.size()[0]])
+    std = torch.exp(0.5 * q_log_var)
+    z = q_mu + std * eps
+
+    return z
+
+def log_p_lambda(self, z, q_avg_mu, q_avg_log_var, p_mu, p_sigma, p=0.2):
+    z = z.unsqueeze(1)
+    log_q_avg = self.normal_distribution_pd(z, q_avg_mu, q_avg_log_var, dim=2)
+    log_p_sigma = self.log_pd_p_sigma(z, p_mu, p_sigma)
+    a_max, _ = torch.max(log_q_avg, 1)
+    log_q_avg = a_max + torch.log(torch.mean(torch.exp(log_q_avg - a_max.unsqueeze(1)), 1))
+
+    log_q_avg = log_q_avg + np.log(p)
+    log_p_sigma = log_p_sigma + np.log(1 - p)
+
+    t = torch.cat((log_q_avg.unsqueeze(1), log_p_sigma), dim=1)
+    t_max, _ = torch.max(t, 1)
+    t = torch.exp(t - t_max.unsqueeze(1))
+    log_p_lambda = t_max + torch.log(torch.sum(t, 1))
+
+    return log_p_lambda
+
+def objective(self, N, p, src, tgt):
+    # z_q(batch_size, control points, channels)
+    # mu and log(sigma) (batch_size, channels, 8, 8)
+    # z_q is the result of reparameterization.
+    flow, src_s, pqsalpha, pqsalpha_peseudo = self(src, tgt)  # call forward. Pay attention on this flow, this flow is dense.
+
+    q_log_var = torch.flatten(torch.flatten(pqsalpha[1], start_dim=2), start_dim=1)  # Tensor(batch_size, height * width * channels)
+    q_mu = torch.flatten(torch.flatten(pqsalpha[0], start_dim=2), start_dim=1)
+    # print(torch.min(torch.exp(q_log_var)))
+    # print(torch.mean(q_mu))
+
+
+    q_avg_log_var = torch.flatten(torch.flatten(pqsalpha_peseudo[1], start_dim=2), start_dim=1)
+    q_avg_mu = torch.flatten(torch.flatten(pqsalpha_peseudo[0], start_dim=2), start_dim=1)
+    # print(torch.min(torch.exp(q_avg_log_var)))
+    # print(torch.mean(q_avg_mu))
+
+    mu = torch.flatten(pqsalpha[0], start_dim=2).permute(0, 2, 1)
+
+    p_sigma = self.p_sigma(self.bending_energy.weight)
+    p_mu = torch.zeros_like(torch.randn([1, p_sigma.size()[1]])).to(self.device)
+    z = self.sampling_from_q_z_x(q_mu, q_log_var, p_mu, p_sigma)
+
+    log_q = self.log_q(z, q_mu, q_log_var)
+    log_p_lambda = self.log_p_lambda(z, q_avg_mu, q_avg_log_var, p_mu, p_sigma)
+    kl = - (log_p_lambda - log_q)
+
+    # The similarity between Fixed image and the constructed image.
+    # Ps: This term equals 1 - LCC(e.g. traditional LCC) if the type of self.similarity_loss is 'LCC'.
+    similarity_loss = self.similarity_loss(src_s, tgt)
+
+    # We ignore the inverse of sigma p in the KL term because the inverse of sigma p is constant.
+    # The derivation of KL Divergence of Multidimensional Gaussian Distribution refer to:
+    # http://www.cnblogs.com/qizhou/p/13804283.html and
+    # http://blog.csdn.net/qq_43613793/article/details/105262433
+
+    return {
+        'loss': similarity_loss * self.similarity_factor + kl,
+        'similarity_loss': similarity_loss,
+        'KL_loss': kl,
+        'elbo': similarity_loss * self.similarity_factor - kl
+    }
+
+
+Visualization backup:
+model_save_path = os.path.join(os.path.abspath('../'), 'results')
+RBFGE_model_name = '20220520165225_LCC---[9, 9]--0.8_test code after adjusting'
+
+datasets_path = os.path.join(os.path.abspath('../'), 'dataset')
+
+config['dataset'] = {
+    'train_list_name': os.path.join(datasets_path, 'training_pair.txt'),
+    'test_list_name': os.path.join(datasets_path, 'testing_pair.txt'),
+    'validation_list_name': os.path.join(datasets_path, 'validation_pair.txt'),
+    'pair_dir': os.path.join(datasets_path, '2Dwithoutcenter1'),
+    'resolution_name': os.path.join(datasets_path, 'resolution.txt'),
+}
+
+network_list = [
+    'RBFGEVampPrior64'  # 'KrebsDiff', 'DalcaDiff', 'VoxelMorph', 'RBFGI', 'RBFGIMutilAdaptive'
+]
+model_save_path_list = [
+    RBFGE_model_name  # krebs_save_path, dalca_save_path, vm_save_path, gi_save_path, mc_save_path
+]
+
+
+def getSolver(network, model_name):
+    config['mode'] = 'Test'
+    config['network'] = network
+    config['Test']['model_name'] = model_name
+    sol = Solver(copy.deepcopy(config))
+    # sol.getTestDataloader(sol.config['dataset']['testing_list_path'])
+    sol.loadCheckpoint(sol.controller.net, sol.config['Test']['epoch'])
+    return sol
+
+
+
+solver_list = [
+    getSolver(network, model_save_path)
+    for network, model_save_path in zip(network_list, model_save_path_list)
+]
+
+
+
+def extractDVF(flow, seg):
+    non_zero_pos = np.array(np.nonzero(seg))
+    filtered_flow = flow[:, non_zero_pos[0], non_zero_pos[1]]
+    return non_zero_pos[[1, 0]].transpose(1, 0), filtered_flow.transpose(1, 0)
+
+
+def showMyoDVF(c_plt: plt, tgt, flow, seg, step=1):
+    non_zero_pos, filtered_flow = extractDVF(flow, seg)
+    c_plt.imshow(tgt, cmap=plt.cm.gray)
+    # dis = np.linalg.norm(non_zero_pos, axis=1)
+    # color = plt.cm.spring((dis - 0) / np.max(dis))
+    # parameter(X, Y, U, V), (X, Y) is the starting location of vector, (U, V) is the vector.
+    plt.quiver(non_zero_pos[::step, 0] + filtered_flow[::step, 0],
+               non_zero_pos[::step, 1] + filtered_flow[::step, 1],
+               -filtered_flow[::step, 0],
+               -filtered_flow[::step, 1],
+               color='yellow',
+               angles='xy',
+               headwidth=4,
+               headlength=6,
+               scale_units='xy',
+               scale=1,
+               width=0.004)
+
+solver_list[0].getTestDataloader(config['dataset']['test_list_name'])
+dataset = solver_list[0].test_dataloader.dataset
+
+case_no = 470
+alpha = 0.3
+ato_no = 2
+
+data = dataset.getByCaseNo(case_no)
+slice_num = len(data['slice'])
+cmap = colors.ListedColormap([
+    (1, 1, 1, 0),  # apparent
+    (0, 1, 0, alpha),  # grean for real seg
+    (0, 0, 1, alpha),  # blue for predictive seg
+    (1, 0, 0, alpha),  # red for overlap
+])
+plt.figure(figsize=[50, 10 * slice_num])
+for i, sol in enumerate(solver_list):
+    res = sol.controller.estimate(data)
+    tgt = res['tgt'][:, 16:112, 16:112]
+    tgt_seg = res['tgt_seg'][:, 16:112, 16:112] == ato_no
+    warped_src_seg = res['warped_src_seg'][:, 16:112, 16:112] == ato_no
+    warped_src = res['warped_src'][:, 16:112, 16:112]
+    overlap = tgt_seg + warped_src_seg * 2
+    for j in range(slice_num):
+        plt.subplot(slice_num, 5, j * 5 + i + 1)
+        plt.imshow(warped_src[j], cmap=plt.cm.gray)
+        plt.imshow(overlap[j], cmap=cmap)
+plt.show()
+
+
+# 5 8 10 31 99 101 102 105 107 113 117 136 137 141 156 157* 170 178 456 457
+# 458 459 468 501 510 518 519 528
+# %%
+# 468 5
+def drawAll(sol, case_no, slice_no, save_dir=None):
+    ato_no = 2
+    alpha = 0.3
+    cmap = colors.ListedColormap([
+        (1, 1, 1, 0),  # apparent
+        (0, 1, 0, alpha),  # grean for real seg
+        (0, 0, 1, alpha),  # blue for predictive seg
+        (1, 0, 0, alpha),  # red for overlap
+    ])
+    data = dataset.getByCaseNo(case_no)
+    res = sol.controller.estimate(data)
+    src = res['src'][:, 16:112, 16:112]
+    tgt = res['tgt'][:, 16:112, 16:112]
+    flow = res['phi'][:, :, 16:112, 16:112]
+    tgt_seg = res['tgt_seg'][:, 16:112, 16:112] == ato_no
+    warped_src_seg = res['warped_src_seg'][:, 16:112, 16:112] == ato_no
+    warped_src = res['warped_src'][:, 16:112, 16:112]
+    overlap = tgt_seg + warped_src_seg * 2
+
+    if save_dir:
+        save_dir = os.path.join(save_dir, sol.config['network'])
+        if not os.path.exists(save_dir):
+            os.mkdir(save_dir)
+    plt.imshow(src[slice_no], cmap=plt.cm.gray)
+    if save_dir:
+        saveImage(plt, os.path.join(save_dir, 'src.png'))
+    plt.show()
+    plt.imshow(tgt[slice_no], cmap=plt.cm.gray)
+    if save_dir:
+        saveImage(plt, os.path.join(save_dir, 'tgt.png'))
+    plt.show()
+    plt.imshow(warped_src[slice_no], cmap=plt.cm.gray)
+    plt.imshow(overlap[slice_no], cmap=cmap)
+    if save_dir:
+        saveImage(plt, os.path.join(save_dir, 'warped.png'))
+    plt.show()
+    plt.imshow(tgt[slice_no], cmap=plt.cm.gray)
+    flow2Grid(flow[slice_no], 3, plt, c='yellow')
+    if save_dir:
+        saveImage(plt, os.path.join(save_dir, 'grid.png'))
+    plt.show()
+    # flow_img = flow2img(flow[slice_no])
+    # plt.imshow(flow_img)
+    showMyoDVF(plt, tgt[slice_no], flow[slice_no], tgt_seg[slice_no], step=6)
+    if save_dir:
+        saveImage(plt, os.path.join(save_dir, 'flow.png'))
+    plt.show()
+
+
+# %%
+# 456 2 468 5
+result_imgs_save_path = os.path.join(os.path.abspath('../'), 'results/RBFGEVampPrior64/imgs')
+save_dir = result_imgs_save_path
+
+for sol in solver_list:
+    drawAll(sol, 456, 2, save_dir)
+
+# %%
+with torch.no_grad():
+    net = solver_list[4].controller.net.decoder
+    global_cp = net.global_cp_loc * 16
+    final_cp = ((net.local_cp_loc - 4) * net.scale + 4) * 16
+    orign_cp = net.local_cp_loc * 16
+global_cp = global_cp.cpu().numpy()
+final_cp = final_cp.cpu().numpy()
+orign_cp = orign_cp.cpu().numpy()
+# %%
+size = 80
+data = dataset.getByCaseNo(529)
+src = data['src'][5, 0].cpu().numpy()
+tgt = data['tgt'][5, 0].cpu().numpy()
+plt.imshow(src, cmap=plt.cm.gray)
+plt.scatter(global_cp[:, 0], global_cp[:, 1], marker='x', c='orange', s=size)
+plt.scatter(orign_cp[:, 0], orign_cp[:, 1], marker='x', c='yellow', s=size)
+saveImage(plt, os.path.join(save_dir, 'src.png'))
+plt.show()
+plt.imshow(tgt, cmap=plt.cm.gray)
+plt.scatter(global_cp[:, 0], global_cp[:, 1], marker='x', c='orange', s=size)
+plt.scatter(final_cp[:, 0], final_cp[:, 1], marker='x', c='yellow', s=size)
+saveImage(plt, os.path.join(save_dir, 'tgt.png'))
+plt.show()

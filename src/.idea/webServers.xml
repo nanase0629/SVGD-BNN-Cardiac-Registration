@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="WebServers">
+    <option name="servers">
+      <webServer id="002054fa-f7c0-4ced-b798-2650e9c55928" name="172.31.226.14">
+        <fileTransfer accessType="SFTP" host="172.31.226.14" port="203" sshConfigId="18b5f461-02e5-4193-9f46-e24d6af18442" sshConfig="hy@172.31.226.14:203 password">
+          <advancedOptions>
+            <advancedOptions dataProtectionLevel="Private" passiveMode="true" shareSSLContext="true" />
+          </advancedOptions>
+        </fileTransfer>
+      </webServer>
+      <webServer id="e0218d02-51b7-4e87-b1c4-62a3dd1c9e37" name="172.31.226.21">
+        <fileTransfer accessType="SFTP" host="172.31.226.21" port="203" sshConfigId="8f80b30d-5cc2-4b15-80f6-20a1bf44411e" sshConfig="hy@172.31.226.21:203 password">
+          <advancedOptions>
+            <advancedOptions dataProtectionLevel="Private" passiveMode="true" shareSSLContext="true" />
+          </advancedOptions>
+        </fileTransfer>
+      </webServer>
+      <webServer id="0af91f95-8385-4767-9b59-e0b9d6f38f8d" name="192.168.45.40">
+        <fileTransfer accessType="SFTP" host="192.168.45.40" port="203" sshConfigId="6edded55-7963-4363-b077-afa1575fc6b9" sshConfig="hy@192.168.45.40:203 password">
+          <advancedOptions>
+            <advancedOptions dataProtectionLevel="Private" passiveMode="true" shareSSLContext="true" />
+          </advancedOptions>
+        </fileTransfer>
+      </webServer>
+    </option>
+  </component>
+</project>
