@@ -24,7 +24,6 @@ class Gaussian(nn.Module):
         std = torch.exp(0.5 * log_var)
         z = mu + std * eps
         return z
-        # return mu
 
     def kld(self, q_mu, q_log_var, p_mu=0, p_log_var=0, dim=1):
         return torch.sum(

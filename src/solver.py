@@ -18,13 +18,11 @@ import pydevd
 pydevd.settrace('192.168.45.57', port=10000, stdoutToServer=True, stderrToServer=True)
 '''
 
-
 class Solver:
     """[class]
     An entry class of training of testing networks through network
         controller and a config file.
     """
-
     def __init__(self, config=config):
         """init function
         Args:
@@ -38,7 +36,7 @@ class Solver:
 
         # Achieving config.
         self.config = config
-        # self._set_random_seed(42)
+        self._set_random_seed(42)
         # Building the paths of results.
         results_dir = os.path.join(os.path.abspath('../'), 'results')
         model_name = self.config['network']
@@ -106,26 +104,28 @@ class Solver:
         """固定所有随机种子"""
         import random
         import numpy as np
+        import torch
+        import os
 
-        # 基础随机种子
         random.seed(seed)
         np.random.seed(seed)
         torch.manual_seed(seed)
-
-        # CUDA相关随机种子
         torch.cuda.manual_seed(seed)
-        torch.cuda.manual_seed_all(seed)  # 如果使用多GPU
+        torch.cuda.manual_seed_all(seed)
 
-        # 确保CuDNN的行为确定性
         torch.backends.cudnn.deterministic = True
         torch.backends.cudnn.benchmark = False
 
+        # torch.backends.cuda.matmul.allow_tf32 = False
+        # torch.backends.cudnn.allow_tf32 = False
+    
     def getController(self):  # 控制器用于训练网络等操作
         print('loading controller...')
         name = self.config['network']
         self.net: BaseNetwork = self.config[name]['network'](self.device,
-                                                             **self.config[name]['params'])  # **在函数的形参中出现时，用于展开字典
+            **self.config[name]['params'])  # **在函数的形参中出现时，用于展开字典
         self.controller: BaseController = self.config[name]['controller'](self.device, self.net)
+
 
     def getLogger(self):
         self.logger = SummaryWriter(os.path.join(self.model_save_path, 'log'))
@@ -211,12 +211,12 @@ class Solver:
 
         params = self.config[self.config['network']]['params']
         for key in params:
-            self.logger.add_hparams({key: str(params[key])}, {})  # pytorch的这玩意是怎么用的？
+            self.logger.add_hparams({key: str(params[key])}, {})    # pytorch的这玩意是怎么用的？
 
         # early stop
-        earlystop = EarlyStopping(  # 这玩意是怎么用的？
+        earlystop = EarlyStopping(      # 这玩意是怎么用的？
             min_delta=self.config['Train']['earlystop']['min_delta'],  # 0.00001
-            patience=self.config['Train']['earlystop']['patience'],  # 1000
+            patience=self.config['Train']['earlystop']['patience'],    # 1000
             model_save_path=self.model_save_path)
 
         # train
@@ -235,6 +235,8 @@ class Solver:
             self.config['Train']['rho'],
             self.config['Train']['duration']
         )
+
+
 
     def test(self):
         self.getTestDataloader(self.test_list_dir)
@@ -287,8 +289,6 @@ class Solver:
             self.hyperopt()
         elif self.config['mode'] == 'SpeedTest':
             self.speedTest()
-        elif self.config['mode'] == 'ResumeTrain':  # 新增
-            self.resume_train()
 
 
 if __name__ == "__main__":
@@ -322,3 +322,4 @@ if __name__ == "__main__":
     minutes = int((elapsed % 3600) // 60)
     seconds = elapsed % 60
     print(f"Total wall-clock time: {hours}h {minutes}m {seconds:.2f}s")
+

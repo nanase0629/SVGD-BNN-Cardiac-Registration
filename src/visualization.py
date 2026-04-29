@@ -50,7 +50,7 @@ class visualization:
         """Process all test pairs loaded from the file"""
         for case_no, slice_no in self.test_pairs:
             self.save_res_img(case_no, slice_no)
-
+            # print(case_no,slice_no)
 
     def get_model_name(self):
         model_list = os.listdir(self.models_path)
@@ -136,14 +136,14 @@ class visualization:
             os.mkdir(save_res_path)
 
         cmap = colors.ListedColormap([
-            (1, 1, 1, 0),  # apparent
-            (0, 1, 0, color_diff),  # green for real seg
+            (1, 1, 1, 0),           # apparent
+            (0, 1, 0, color_diff),  # grean for real seg
             (0, 0, 1, color_diff),  # blue for predictive seg
             (1, 0, 0, color_diff),  # red for overlap
         ])
 
         # 使用saveImage函数保存纯光流图像
-        flow_rgb = flow2img(flow[0])
+        flow_rgb = flow2img(flow[slice_no])
         plt.figure()
         plt.imshow(flow_rgb)
         saveImage(plt, os.path.join(save_res_path, 'pure_flow.png'))
@@ -151,39 +151,39 @@ class visualization:
 
         # src
         plt.figure()
-        plt.imshow(src[0], cmap=plt.cm.gray)
+        plt.imshow(src[slice_no], cmap=plt.cm.gray)
         saveImage(plt, os.path.join(save_res_path, 'src.png'))
         plt.close()
 
         # tgt
         plt.figure()
-        plt.imshow(tgt[0], cmap=plt.cm.gray)
+        plt.imshow(tgt[slice_no], cmap=plt.cm.gray)
         saveImage(plt, os.path.join(save_res_path, 'tgt.png'))
         plt.close()
 
         # warped_src
         plt.figure()
-        plt.imshow(warped_src[0], cmap=plt.cm.gray)
+        plt.imshow(warped_src[slice_no], cmap=plt.cm.gray)
         saveImage(plt, os.path.join(save_res_path, 'warped_src.png'))
         plt.close()
 
         # warped_src_overlap
         plt.figure()
-        plt.imshow(warped_src[0], cmap=plt.cm.gray)
-        plt.imshow(overlap[0], cmap=cmap)
+        plt.imshow(warped_src[slice_no], cmap=plt.cm.gray)
+        plt.imshow(overlap[slice_no], cmap=cmap)
         saveImage(plt, os.path.join(save_res_path, 'warped_src_overlap.png'))
         plt.close()
 
         # grid
         plt.figure()
-        plt.imshow(tgt[0], cmap=plt.cm.gray)
-        flow2Grid(flow[0], 3, plt, c='yellow')
+        plt.imshow(tgt[slice_no], cmap=plt.cm.gray)
+        flow2Grid(flow[slice_no], 3, plt, c='yellow')
         saveImage(plt, os.path.join(save_res_path, 'grid.png'))
         plt.close()
 
         # flow
         plt.figure()
-        self.plt_DVF(plt, flow[0], tgt[0], tgt_seg[0], step=6)
+        self.plt_DVF(plt, flow[slice_no], tgt[slice_no], tgt_seg[slice_no], step=6)
         saveImage(plt, os.path.join(save_res_path, 'flow.png'))
         plt.close()
 
@@ -214,7 +214,7 @@ class visualization:
             saveImage(plt, os.path.join(save_path, 'tgt.png'))
 
 if __name__ == "__main__":
-    network_list = ['RBFGI', 'RBFGE256', 'RBFGE64VampPrior', 'RBFGE', 'RBFGIMultiPro']
+    network_list = ['RBFGI', 'TransMatch', 'CycleMorph', 'DalcaDiff', 'VoxelMorph', 'KrebsDiff', 'TransMorph']
     v = visualization(network_list[0])
     # for _ in range(10):
     # case_no, slice_no = v.get_one_random_case_and_slice()

@@ -5,12 +5,12 @@ from Controllers import BaseController
 from Networks import (TransMorph, DalcaDiffNet, KrebsDiffNet, TransMatch, CycleMorph, RBFDCGenerativeNetwork,
                       RBFGE64GenerativeNetwork,
                       RBFGE256GenerativeNetwork, RBFGIGenerativeNetwork, RBFGIMutilRadiusAAdaptive,
-                      VoxelMorph, RBFGIMutilRadiusAAdaptivePro, RBFGEVampPrior64GenerativeNetwork, LL_Net)
+                      VoxelMorph, RBFGIMutilRadiusAAdaptivePro, RBFGEVampPrior64GenerativeNetwork)
 
 config = {
     'GPUNo': '0',
-    'mode': 'Train',
-    'network': 'TransMorph',
+    'mode': 'Test',
+    'network': 'RBFGI',
     'brief': 'store sigma.',
     'dataset': {
         'training_list_path': 'training_pair_mix.txt',
@@ -369,24 +369,6 @@ config = {
             'vel_resize': 1 / 2,
             'bidir': False
         }
-    },
-    'LL_Net':  {
-        'controller': BaseController,
-        'network': LL_Net,
-        'params': {
-            'encoder_param': {
-                'start_channels': 64,
-                'large_kernel': 7,
-                'small_kernel': 3,
-                'in_channels': 2,
-                'out_channels': 2
-            },
-            'i_size': [128, 128],
-            'loss_weights': [2.0, 4.0],
-            'similarity_loss': 'LCC',
-            'similarity_loss_param': {
-                'win': [9, 9]
-            }
-        },
     }
+
 }

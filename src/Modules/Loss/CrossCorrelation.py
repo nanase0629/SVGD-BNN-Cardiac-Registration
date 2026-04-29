@@ -1,14 +1,9 @@
-import datetime
-import os
 import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from matplotlib import pyplot as plt
 from torch.distributions import Normal
-
-
-
 
 
 class LocalCrossCorrelation2D(nn.Module):
@@ -69,71 +64,34 @@ class LocalCrossCorrelation2D(nn.Module):
         # and this term is new LCC based on traditional LCC, which is
         # 1 - LCC.
 
-        if phi_variance is not None and phi_mean is not None:
-            combined_mean = torch.sqrt(torch.sum(phi_mean ** 2, dim=1, keepdim=True))  # [B,1,H,W]
-            combined_var = torch.sum(phi_variance, dim=1, keepdim=True)  # [B,1,H,W]
-            # # print("mean:", combined_mean.mean())
-            # # print("var:", combined_var.mean())
-            snr = combined_mean / (combined_var + 1.5)  # [B,1,H,W]
-            # # snr_min = snr.amin(dim=[2, 3], keepdim=True).squeeze()
-            # # snr_max = snr.amax(dim=[2, 3], keepdim=True).squeeze()
-            # # print(snr_min)
-            # # print(snr_max)
+        # if phi_variance is not None and phi_mean is not None:
+        #     combined_mean = torch.sqrt(torch.sum(phi_mean ** 2, dim=1, keepdim=True))  # [B,1,H,W]
+        #     combined_var = torch.sum(phi_variance, dim=1, keepdim=True)  # [B,1,H,W]
+        #     # print("mean:", combined_mean.mean())
+        #     # print("var:", combined_var.mean())
+        #     snr = combined_mean / (combined_var + 1.5)  # [B,1,H,W]
+        #     # snr_min = snr.amin(dim=[2, 3], keepdim=True).squeeze()
+        #     # snr_max = snr.amax(dim=[2, 3], keepdim=True).squeeze()
+        #     # print(snr_min)
+        #     # print(snr_max)
 
-            # # 画热图
-            # snr_single = snr[0, 0].detach().cpu().numpy()  # Shape: [H, W]
-            #
-            # # 创建保存目录
-            # os.makedirs('photo', exist_ok=True)
-            #
-            # # 生成带时间戳的文件名
-            # # timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-            # # filename = f"photo/snr_heatmap_{timestamp}.png"
-            # filename = f"photo/{k}.png"
-            #
-            # # 创建并保存热图
-            # plt.figure(figsize=(10, 8))
-            # plt.imshow(snr_single, cmap='hot', interpolation='nearest')
-            # plt.colorbar(label='SNR Value')
-            # plt.title('SNR Heatmap')
-            # plt.axis('off')
-            #
-            # # 保存图像
-            # plt.savefig(filename, bbox_inches='tight', dpi=300)
-            # plt.close()  # 关闭图形，避免内存泄漏
-
-            one_minus_cc = 1 - cc
-            # # 将 SNR 作用在 (1 - LCC) 上
-            weighted_one_minus_cc = one_minus_cc * snr
-            return torch.mean(weighted_one_minus_cc, dim=[1, 2, 3])
-
-        # if k is not None:
-        #     os.makedirs('photo', exist_ok=True)
-        #
-        #     img = I[0].detach().cpu()
-        #     cc_map = cc[0, 0].detach().cpu().numpy()
-        #
-        #     # 归一化与格式转换
-        #     if img.max() > 1:
-        #         img = img / 255.0
-        #     img = img.permute(1, 2, 0).numpy()
-        #
-        #     # 创建红色热图（更醒目的颜色）
-        #     heatmap = np.zeros((*cc_map.shape, 4))
-        #     heatmap[..., 0] = np.clip(cc_map * 1.2, 0, 1)  # 增强红色通道（1.2倍增益）
-        #     heatmap[..., 3] = cc_map * 0.7  # 透明度与CC值相关
-        #
-        #     plt.figure(figsize=(10, 8))
-        #     plt.imshow(img, cmap='gray' if img.shape[-1] == 1 else None)
-        #     plt.imshow(heatmap, alpha=0.8)  # 高透明度叠加
-        #     plt.title('Red-Overlay CC Heatmap' if heatmap[..., 0].any() else 'Green-Overlay CC Heatmap')
-        #     plt.axis('off')
-        #
-        #     filename = f"photo/{k}.png"
-        #     plt.savefig(filename, bbox_inches='tight', dpi=300)
-        #     plt.close()
+        #     # # 画热图
+        #     # snr_single = snr[0, 0].detach().cpu().numpy()  # Shape: [H, W]
+        #     #
+        #     # # Create the heatmap
+        #     # plt.figure(figsize=(10, 8))
+        #     # plt.imshow(snr_single, cmap='hot', interpolation='nearest')
+        #     # plt.colorbar(label='SNR Value')
+        #     # plt.title('SNR Heatmap')
+        #     # plt.axis('off')  # Turn off axis labels if not needed
+        #     # plt.show()
+        #     one_minus_cc = 1 - cc
+        #     # 将 SNR 作用在 (1 - LCC) 上
+        #     weighted_one_minus_cc = one_minus_cc * snr
+        #     return torch.mean(weighted_one_minus_cc, dim=[1, 2, 3])
 
         return -1.0 * torch.mean(cc, dim=[1, 2, 3]) + 1
+
 
 
 class WeightedLocalCrossCorrelation2D(nn.Module):
