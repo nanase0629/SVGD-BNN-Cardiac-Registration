@@ -915,7 +915,7 @@ class RBFGIGenerativeNetwork(GenerativeRegistrationNetwork):
 
         # ---------------- Bayesian conv KL ----------------
         self.similarity_factor = 147000
-        weight_klconv = 5e-4 # 5e-3
+        weight_klconv = 5e-3 # 5e-3
 
         bkl_loss = CustomKLCalculator(
             reduction='sum',
@@ -926,7 +926,7 @@ class RBFGIGenerativeNetwork(GenerativeRegistrationNetwork):
 
         # ---------------- Mamba SNR loss ----------------
         mamba_snr_loss = -torch.log(mamba_snr)
-        weight_mamba_snr = 1e-1   # 1e-2
+        weight_mamba_snr = 1e-3   # 1e-3
 
         # ---------------- total loss ----------------
         total_loss = (
@@ -943,101 +943,7 @@ class RBFGIGenerativeNetwork(GenerativeRegistrationNetwork):
             'KL_conv(weight)': kl_conv * weight_klconv,
             'mamba_snr_loss': mamba_snr_loss * weight_mamba_snr,
         }
-        # ==========================================训练过程多次采样=============================================
-        # flow, src_s, (pqsalpha, pqdalpha), m_Var = self(src, tgt, sample)
-        # # ----------------------------------
-        # # 1. similarity loss (MC expectation)
-        # # ----------------------------------
-        # # E_s [ L_sim( T(x, φ_s), y ) ]
-        # similarity_loss = 0.0
-        # for s in range(sample):
-        #     similarity_loss = similarity_loss + self.similarity_loss(src_s[s], tgt)
-        # similarity_loss = similarity_loss / sample
 
-        # # ----------------------------------
-        # # 2. alpha distribution KL (MC mean)
-        # # ----------------------------------
-        # pqs_mu, pqs_logvar = pqsalpha
-        # pqd_mu, pqd_logvar = pqdalpha
-        # KL_loss = 0.0
-        # for s in range(sample):
-        #     # ---------------- sparse ----------------
-        #     sigmas = torch.flatten(pqs_logvar[s], start_dim=2).permute(0, 2, 1)
-        #     mus    = torch.flatten(pqs_mu[s],     start_dim=2).permute(0, 2, 1)
-
-        #     # ---------------- dense -----------------
-        #     sigmad = torch.flatten(pqd_logvar[s], start_dim=2).permute(0, 2, 1)
-        #     mud    = torch.flatten(pqd_mu[s],     start_dim=2).permute(0, 2, 1)
-
-        #     # ---------------- combine ----------------
-        #     sigma = torch.cat((sigmas, sigmad), dim=1)  # [B, N, 2]
-        #     mu    = torch.cat((mus, mud), dim=1)        # [B, N, 2]
-
-        #     # ---------------- KL terms ----------------
-        #     sigma_term = torch.sum(torch.exp(sigma) - sigma, dim=[1, 2])
-        #     smooth_term = self.bending_energy(mu)
-
-        #     KL_loss = KL_loss + (0.5 * sigma_term + smooth_term)
-
-        # # Monte Carlo expectation
-        # KL_loss = KL_loss / sample
-
-        # # ----------------------------------
-        # # 3. deformation SNR loss
-        # # ----------------------------------
-        # # SNR(phi) = mean(phi)^2 / var(phi)
-        # phi_mean = torch.mean(flow, dim=0)                 # [B, C, H, W]
-        # phi_var  = torch.var(flow, dim=0, unbiased=False)  # [B, C, H, W]
-
-        # # ||E[phi]||
-        # mean_norm = torch.sqrt(torch.sum(phi_mean ** 2, dim=1, keepdim=True))  # [B,1,H,W]
-
-        # # sum Var
-        # var_sum = torch.sum(phi_var, dim=1, keepdim=True)  # [B,1,H,W]
-
-        # snr = mean_norm / (var_sum + 1.5)
-        # log_snr = torch.log(snr + 1e-6)
-        
-        # snr_loss = -torch.mean(log_snr)
-        
-        # # U_phi = phi_var.mean(dim=[1,2,3]).mean() 
-        # # self._phi_var_buffer.append(m_Var)
-        # # self._mamba_var_buffer.append(U_phi)
-        # # self._phi_var_epoch.append(U_phi.detach())
-        # # self._mamba_var_epoch.append(m_Var.detach())
-        
-        # # ----------------------------------
-        # # 4. Bayesian conv KL (model-level)
-        # # ----------------------------------
-        # weight_klconv = 1e-4
-        # weight_snr = 5e-2
-        # bkl_loss = CustomKLCalculator(
-        #     reduction='sum',
-        #     compensation_mode='ratio'
-        # )
-        # bkl_loss.set_reference_model(self)
-        # kl_conv = bkl_loss(self)
-
-        # # ----------------------------------
-        # # 5. total loss
-        # # ----------------------------------
-        # self.similarity_factor = 147000
-
-        # total_loss = (
-        #     similarity_loss
-        #     + KL_loss / self.similarity_factor
-        #     + kl_conv * weight_klconv
-        #     + snr_loss * weight_snr
-        # )
-
-        # return {
-        #     'loss': total_loss,
-        #     'similarity_loss': similarity_loss,
-        #     'KL_loss': KL_loss / self.similarity_factor,
-        #     'KL_conv(weight)': kl_conv * weight_klconv,
-        #     'snr_loss': snr_loss * weight_snr
-        # }
-    
     def compute_mamba_phi_variance_correlation(self, clear_buffer=True):
         """
         Compute Pearson correlation between deformation variance
